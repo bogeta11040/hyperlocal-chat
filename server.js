@@ -2,6 +2,7 @@ const express = require('express');
 const http = require('http');
 const { Server } = require('socket.io');
 const sqlite3 = require('sqlite3').verbose();
+const path = require('path');
 
 const app = express();
 const server = http.createServer(app);
@@ -9,10 +10,7 @@ const io = new Server(server, {
   cors: {
     origin: "*",
     methods: ["GET", "POST"]
-  },
-  transports: ['websocket', 'polling'],
-  pingTimeout: 60000,
-  pingInterval: 25000
+  }
 });
 
 // Database setup
@@ -36,6 +34,7 @@ db.run(`
   if (err) {
     console.error('Error creating table:', err);
   } else {
+    // Create index separately
     db.run(`CREATE INDEX IF NOT EXISTS idx_room_created ON messages(room_id, created_at)`);
   }
 });
@@ -48,11 +47,6 @@ setInterval(() => {
 // Middleware
 app.use(express.json());
 app.use(express.static('public'));
-
-// Health check endpoint for Cloud Run
-app.get('/health', (req, res) => {
-  res.status(200).send('OK');
-});
 
 // Helper function to calculate room ID
 function getRoomId(lat, lon) {
@@ -139,8 +133,6 @@ io.on('connection', (socket) => {
 });
 
 const PORT = process.env.PORT || 3000;
-const HOST = '0.0.0.0';
-
-server.listen(PORT, HOST, () => {
-  console.log(`Server running on ${HOST}:${PORT}`);
+server.listen(PORT, () => {
+  console.log(`Server running on port ${PORT}`);
 });
