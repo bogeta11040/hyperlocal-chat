@@ -10,38 +10,49 @@ const io = new Server(server, {
   cors: {
     origin: "*",
     methods: ["GET", "POST"]
-  }
+  },
+  transports: ['polling', 'websocket'],
+  pingTimeout: 60000,
+  pingInterval: 25000
 });
 
-// Database setup
-const db = new sqlite3.Database('./chat.db', (err) => {
-  if (err) {
-    console.error('Database error:', err);
-  } else {
-    console.log('Connected to SQLite database');
-  }
+// PostgreSQL connection
+const pool = new Pool({
+  connectionString: process.env.DATABASE_URL,
+  ssl: process.env.DATABASE_URL ? { rejectUnauthorized: false } : false
 });
 
-// Create messages table
-db.run(`
-  CREATE TABLE IF NOT EXISTS messages (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    room_id TEXT NOT NULL,
-    text TEXT NOT NULL,
-    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-  )
-`, (err) => {
-  if (err) {
-    console.error('Error creating table:', err);
-  } else {
-    // Create index separately
-    db.run(`CREATE INDEX IF NOT EXISTS idx_room_created ON messages(room_id, created_at)`);
+// Initialize database
+(async () => {
+  try {
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS messages (
+        id SERIAL PRIMARY KEY,
+        room_id TEXT NOT NULL,
+        text TEXT NOT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+    await pool.query(`
+      CREATE INDEX IF NOT EXISTS idx_room_created 
+      ON messages(room_id, created_at)
+    `);
+    console.log('✅ Database connected and ready');
+  } catch (err) {
+    console.error('❌ Database error:', err);
   }
-});
+})();
 
-// Clean old messages (older than 24 hours) every hour
-setInterval(() => {
-  db.run(`DELETE FROM messages WHERE created_at < datetime('now', '-24 hours')`);
+// Clean old messages every hour
+setInterval(async () => {
+  try {
+    const result = await pool.query(
+      `DELETE FROM messages WHERE created_at < NOW() - INTERVAL '24 hours'`
+    );
+    console.log(`🗑️ Cleaned ${result.rowCount} old messages`);
+  } catch (err) {
+    console.error('Cleanup error:', err);
+  }
 }, 3600000);
 
 // Middleware
@@ -53,7 +64,7 @@ app.get('/health', (req, res) => {
   res.status(200).json({ status: 'ok', time: new Date().toISOString() });
 });
 
-// Helper function to calculate room ID
+// Helper function
 function getRoomId(lat, lon) {
   const gridLat = Math.floor(lat * 100) / 100;
   const gridLon = Math.floor(lon * 100) / 100;
@@ -94,7 +105,7 @@ app.post('/api/room', (req, res) => {
   res.json({ roomId });
 });
 
-// REST API: Reverse geocoding (get location name from coordinates)
+// REST API: Reverse geocoding
 app.post('/api/geocode', async (req, res) => {
   const { lat, lon } = req.body;
   
@@ -109,7 +120,7 @@ app.post('/api/geocode', async (req, res) => {
       `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lon}&zoom=18&addressdetails=1`,
       {
         headers: {
-          'User-Agent': 'HyperlocalChat/1.0 (contact@example.com)',
+          'User-Agent': 'HyperlocalChat/1.0',
           'Accept-Language': 'en'
         }
       }
@@ -144,7 +155,6 @@ app.post('/api/geocode', async (req, res) => {
 io.on('connection', (socket) => {
   console.log('🔌 User connected:', socket.id);
   
-  // Join a room
   socket.on('join_room', (roomId) => {
     socket.join(roomId);
     socket.roomId = roomId;
@@ -154,7 +164,6 @@ io.on('connection', (socket) => {
     console.log(`👥 Room ${roomId} has ${roomSize} users`);
   });
   
-  // Send message
   socket.on('send_message', async (data) => {
     const { roomId, text } = data;
     
@@ -179,7 +188,6 @@ io.on('connection', (socket) => {
         created_at: result.rows[0].created_at
       };
       
-      // Broadcast to all users in the room EXCEPT the sender
       socket.broadcast.to(roomId).emit('new_message', message);
       console.log(`✅ Message saved and broadcast to room ${roomId}`);
       
@@ -188,7 +196,6 @@ io.on('connection', (socket) => {
     }
   });
   
-  // Disconnect
   socket.on('disconnect', () => {
     console.log('🔌 User disconnected:', socket.id);
   });
