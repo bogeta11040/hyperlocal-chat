@@ -161,6 +161,9 @@
 
   <script>
     const API_URL = window.location.origin;
+console.log('🌐 API_URL:', API_URL);
+console.log('🌍 Current location:', window.location.href);
+    const API_URL = window.location.origin;
     let socket;
     let roomId;
     let messageCache = new Map();
